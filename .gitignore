@@ -1,0 +1,11 @@
+# runit writes these at runtime; they are not source
+supervise/
+log/main/current
+log/main/lock
+log/main/@*
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
