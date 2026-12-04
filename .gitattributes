@@ -1,0 +1,5 @@
+# These run on the Pi, so they must keep LF whatever the clone is made on.
+*.sh    text eol=lf
+*.py    text eol=lf
+run     text eol=lf
+finish  text eol=lf

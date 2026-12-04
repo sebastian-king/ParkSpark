@@ -1,22 +1,24 @@
-*Our official HackUNT 2018 submission, write-up & media can be found on [DevPost](https://devpost.com/software/parkunt-yhm0ac).*
+*The original HackUNT 2018 submission, write-up and media are on [DevPost](https://devpost.com/software/parkunt-yhm0ac), under the name it ran as.*
 
-# ParkUNT
-ParkUNT is our HackUNT 2018 project. A demonstration of sensor-based car park management.
+# ParkSpark
 
-<img src="https://raw.githubusercontent.com/sebastian-king/ParkUNT/master/logo.png" width="75"/>
+Solar-powered parking space sensors. Built as ParkUNT for HackUNT 2018, where it
+won Best Hardware Hack, Best Software & Hardware Hack and the Wolfram Award.
+
+<img src="logo.png" width="75"/>
 
 ## What is our project?
-ParkUNT is a system for managing and streamlining car parking lots with high utilisation, such as on large campuses.
+ParkSpark is a system for managing and streamlining car parking lots with high utilisation, such as on large campuses.
 
 ## What problem does it solve?
 The problem with large campuses is that they often have a lot of parking but spread out across a large area, and often not enough parking to facilitate all of those who need to attend. It is not uncommon for large companies and organisations to encourage alternative and less convenient methods of transportation due to the difficulty of finding a parking spot. The size of many campuses also discourages people from driving to other lots or overflow parking simply due to the significant extra time that it would take for them to reach their destination.
 
 ## How do we solve the problem?
-We solve this problem by electronically mapping every single parking space and its usage, using ParkUNT. ParkUNT is a device that is embedded in a small puck-shaped casing in the centre of a parking space. It then uses sensors to determine if there is a car parked above it, and reports back via the internet to a central database. We also provide a multi-device front-end that shows available spots in real-time and gives the user directions to their desired parking space.
+We solve this problem by electronically mapping every single parking space and its usage, using ParkSpark. ParkSpark is a device that is embedded in a small puck-shaped casing in the centre of a parking space. It then uses sensors to determine if there is a car parked above it, and reports back via the internet to a central database. We also provide a multi-device front-end that shows available spots in real-time and gives the user directions to their desired parking space.
 
 A physical display outside of the lot is also provided for people who do not have the information readily available via their GPS or in-car system. It is just a screen that displays the number of available spots, and can also provide information on availability in alternative parking lots.
 
-This allows the lots to get maximum utilisation, which pays for itself by saving time and reducing the number of spaces required. In the future this system can be used to provide reserved/scheduled parking spots and times, as well as analytics and artificial intelligence which can be used to further increase the utilisation of parking lots by predicting when spaces will be available and allowing event scheduling during times of lower utilisation. Furthermore, ParkUNT could be used to issue citations and help amend situations of fraudulent parking. The networking of the individual devices in the spaces can be used for extremely accurate navigation around parking lots to direct the user to the correct spot with incredible precision and paves the way for autonomous systems.
+This allows the lots to get maximum utilisation, which pays for itself by saving time and reducing the number of spaces required. In the future this system can be used to provide reserved/scheduled parking spots and times, as well as analytics and artificial intelligence which can be used to further increase the utilisation of parking lots by predicting when spaces will be available and allowing event scheduling during times of lower utilisation. Furthermore, ParkSpark could be used to issue citations and help amend situations of fraudulent parking. The networking of the individual devices in the spaces can be used for extremely accurate navigation around parking lots to direct the user to the correct spot with incredible precision and paves the way for autonomous systems.
 
 ## Technical challenges/constraints
 Our main technical challenge was balancing technical needs with available resources. To do this we had to decide on what information we wanted from our sensors and see what we could get in reality, while assessing the accuracy of each option. We decided eventually on a photoresistive sensor to detect light, but ultimately a second type of sensor such as EMF or distance sensor would be used in conjunction with the photoresistive sensor to increase accuracy. However neither of these were available at the time.
@@ -48,9 +50,9 @@ We are a two person team from UNT, consisting of a CSE Sophomore and a CS Junior
 ### Some install notes (must be adapted to the Pi client type):
 
 ```
-mkdir -p /home/parkunt/
-cd /home/parkunt/
-git clone https://github.com/sebastian-king/ParkUNT.git .
+mkdir -p /home/parkspark/
+cd /home/parkspark/
+git clone https://github.com/sebastian-king/ParkSpark.git .
 ```
 
 ```
@@ -60,13 +62,90 @@ sudo pip install websocket-client
 ```
 
 ```
-echo "@reboot         /home/parkunt/pi/main/dyn-pi-main.sh" > /tmp/cron
-echo "*/30 * * * *    /home/parkunt/pi/main/dyn-pi-main.sh" >> /tmp/cron
+echo "@reboot         /home/parkspark/pi/main/dyn-pi-main.sh" > /tmp/cron
+echo "*/30 * * * *    /home/parkspark/pi/main/dyn-pi-main.sh" >> /tmp/cron
 echo "@reboot         runsvdir /etc/service/" >> /tmp/cron
 crontab /tmp/cron
 ```
 
 ```
-ln -s /home/parkunt/pi/main/serial-sv/ /etc/sv/serial-sv
-ln -s /home/parkunt/pi/main/serial-sv/ /etc/service/serial-sv
+ln -s /home/parkspark/pi/main/serial-sv/ /etc/sv/serial-sv
+ln -s /home/parkspark/pi/main/serial-sv/ /etc/service/serial-sv
 ```
+
+## The two sensing paths
+
+There are two ways a space reads its own sensor, and both are in here.
+
+The Arduino path is the one that ran at the hackathon. A photoresistor sits on
+an Arduino analog pin, the Arduino prints one reading per sensor at 19200
+baud, and the Pi reads that line over USB serial. The Arduino is there because
+the sensor is analog and the Pi has no ADC.
+
+The standalone path drops the Arduino and puts an MCP3008 ADC straight on the
+Pi's SPI pins instead. One less board per space, and one less serial link to
+lose.
+
+A frame off the Arduino looks like this, one field per space:
+
+```
+412-98-377-401-55-390
+```
+
+High means bright, which means an empty space. Low means something is casting
+a shadow over the sensor.
+
+## Running a space
+
+```
+pip install -r requirements.txt
+PARKSPARK_URL=wss://example.invalid/feed python3 -m parkspark.device --port /dev/ttyACM0
+```
+
+The endpoint comes from the environment rather than being baked into the
+source, which is also how the runit service passes it in.
+
+Thresholds can be moved per lot, since a covered garage and an open lot do not
+see the same light:
+
+```
+python3 -m parkspark.device --vacant-above 240 --occupied-below 210 --samples-to-confirm 3
+```
+
+## Tests
+
+```
+pip install -r requirements-dev.txt
+pytest
+```
+
+The occupancy logic and the frame parser are plain functions over numbers and
+strings, so the suite runs with no Arduino, no Pi and no network.
+
+## What changed since the hackathon
+
+The original scripts are in `legacy/`, as they ran in the car park.
+
+They were Python 2, so on any current Raspberry Pi image they no longer start
+at all. That is most of why this exists.
+
+Three things were worth fixing rather than just porting.
+
+The first is the threshold. The old code compared every reading against a
+single value of 225, so a sensor resting near that number flipped state on
+noise alone, and every flip was a websocket message. There is a dead band now:
+a space has to read above 240 to be called empty and below 210 to be called
+full, and anything in between leaves it as it was.
+
+The second is confirmation. A cloud, or somebody walking across the space,
+used to be reported as a parked car. A change now has to hold for three
+readings, which at 200ms apiece is about half a second.
+
+The third is the link. The websocket was opened once at start-up and never
+reopened, so if it dropped, the Pi carried on reading its sensors and throwing
+every update away until someone power-cycled it. It reconnects with a backoff
+now, and when it comes back it resends the state of every space it is sure
+about, because the service has no way of knowing what it missed.
+
+One smaller thing. The old loop held a fixed six-element list, so a controller
+wired to a seventh sensor raised IndexError on its first frame.

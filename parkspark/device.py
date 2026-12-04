@@ -1,0 +1,105 @@
+"""Entry point for the Pi in a parking space.
+
+    python -m parkspark.device --url wss://example/feed --port /dev/ttyACM0
+
+Keeps the serial port and the websocket apart from the logic in occupancy.py
+and reader.py, so everything except these few lines is testable off the
+hardware.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+
+from .occupancy import (
+    DEFAULT_OCCUPIED_BELOW,
+    DEFAULT_SAMPLES_TO_CONFIRM,
+    DEFAULT_VACANT_ABOVE,
+    LotTracker,
+)
+from .reader import ResilientPublisher, run
+
+log = logging.getLogger("parkspark")
+
+DEFAULT_BAUD = 19200
+
+
+class WebsocketPublisher:
+    """websocket-client wrapped in the interface reader.py expects."""
+
+    def __init__(self, url: str, subprotocol: str = "feed"):
+        self.url = url
+        self.subprotocol = subprotocol
+        self._ws = None
+
+    def connect(self) -> None:
+        from websocket import create_connection
+
+        self._ws = create_connection(self.url, subprotocols=[self.subprotocol])
+
+    def send(self, payload: str) -> None:
+        if self._ws is None:
+            raise ConnectionError("not connected")
+        self._ws.send(payload)
+
+    def close(self) -> None:
+        if self._ws is not None:
+            self._ws.close()
+            self._ws = None
+
+
+def serial_lines(port: str, baud: int):
+    """Yield lines off the Arduino for as long as the port stays open."""
+    import serial
+
+    with serial.Serial(port, baud, timeout=5) as ser:
+        while True:
+            line = ser.readline()
+            if line:
+                yield line
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--url",
+        default=os.environ.get("PARKSPARK_URL"),
+        help="websocket URL, or set PARKSPARK_URL",
+    )
+    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--baud", type=int, default=DEFAULT_BAUD)
+    parser.add_argument("--vacant-above", type=int, default=DEFAULT_VACANT_ABOVE)
+    parser.add_argument("--occupied-below", type=int, default=DEFAULT_OCCUPIED_BELOW)
+    parser.add_argument(
+        "--samples-to-confirm", type=int, default=DEFAULT_SAMPLES_TO_CONFIRM
+    )
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args(argv)
+
+    if not args.url:
+        parser.error("no websocket URL: pass --url or set PARKSPARK_URL")
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+
+    lot = LotTracker(
+        vacant_above=args.vacant_above,
+        occupied_below=args.occupied_below,
+        samples_to_confirm=args.samples_to_confirm,
+    )
+    publisher = ResilientPublisher(lambda: WebsocketPublisher(args.url))
+    try:
+        run(serial_lines(args.port, args.baud), publisher, lot)
+    except KeyboardInterrupt:
+        log.info("stopping")
+    finally:
+        publisher.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

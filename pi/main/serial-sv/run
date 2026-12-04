@@ -1,2 +1,4 @@
 #!/bin/bash
-/home/parkunt/pi/main/arduino-interface.py
+# Supervised by runit. PARKSPARK_URL comes from the service environment so
+# the endpoint is not baked into the repository.
+exec python3 -m parkspark.device --port "$(/home/parkspark/pi/main/available_serial_port.sh)"
