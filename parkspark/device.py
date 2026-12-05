@@ -44,9 +44,47 @@ class WebsocketPublisher:
             self.url, subprotocols=[self.subprotocol], timeout=self.timeout
         )
 
+    def _check_peer(self) -> None:
+        """Notice a close frame the server has already sent.
+
+        websocket-client only processes incoming frames when something
+        reads, and this publisher never reads. After the server hangs up,
+        send() writes into a socket the OS has not failed yet, succeeds,
+        and the update is lost with no reconnect.
+
+        Measured behaviour, which is not what the names suggest: straight
+        after a remote close, ws.connected is still True and a zero-timeout
+        recv() returns an empty string rather than raising. Only once that
+        read has happened does connected go False, and even the send after
+        that succeeds silently. So the drain has to happen first and
+        connected has to be checked after it.
+        """
+        import websocket
+
+        if self._ws is None:
+            return
+        try:
+            self._ws.settimeout(0)
+            self._ws.recv()
+        except websocket.WebSocketTimeoutException:
+            return  # nothing waiting, which is the normal case
+        except BlockingIOError:
+            return
+        except websocket.WebSocketConnectionClosedException:
+            raise ConnectionError("the server closed the connection")
+        finally:
+            if self._ws is not None:
+                try:
+                    self._ws.settimeout(self.timeout)
+                except Exception:
+                    pass
+        if not self._ws.connected:
+            raise ConnectionError("the server closed the connection")
+
     def send(self, payload: str) -> None:
         if self._ws is None:
             raise ConnectionError("not connected")
+        self._check_peer()
         self._ws.send(payload)
 
     def close(self) -> None:

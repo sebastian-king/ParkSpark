@@ -180,5 +180,15 @@ every update away until someone power-cycled it. It reconnects with a backoff
 now, and when it comes back it resends the state of every space it is sure
 about, because the service has no way of knowing what it missed.
 
+Noticing the drop at all took a second go. websocket-client only processes
+incoming frames when something reads, and this only ever writes, so after
+the server hangs up `send()` writes into a socket the OS has not failed yet,
+succeeds, and the update disappears. Worse, `ws.connected` is still True at
+that point, and a zero-timeout `recv()` returns an empty string rather than
+raising. Only after that read does `connected` go False. So each send drains
+any pending frame first and then checks `connected`. The integration test
+against a real server that hangs up mid-run is what found this, and it fails
+if the check is removed.
+
 One smaller thing. The old loop held a fixed six-element list, so a controller
 wired to a seventh sensor raised IndexError on its first frame.
