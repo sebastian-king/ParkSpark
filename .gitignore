@@ -9,3 +9,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+
+# The runit service environment holds the websocket endpoint.
+pi/main/env/

@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  pytest:
+  unit:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -18,3 +18,41 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
+
+  real-io:
+    # The unit suite talks to Python objects. This runs the same code over
+    # a real tty through pyserial and a real websocket server over TCP, so
+    # the serial read, the frame boundary and the reconnect are genuine.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q tests_integration -p no:cacheprovider
+
+  service:
+    # The runit run script is what actually starts this on the Pi, and it
+    # could not: runsv chdirs into the service directory, so the package
+    # was not importable, and PARKSPARK_URL was never set.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: sudo apt-get update && sudo apt-get install -y runit shellcheck
+      - run: shellcheck pi/main/serial-sv/run pi/main/available_serial_port.sh
+      - run: pip install -r requirements-dev.txt
+      - name: The service script reaches the application
+        run: |
+          set -eux
+          # No /dev/ttyACM*, so the port helper must fail and the run
+          # script must exit non-zero instead of passing --port "".
+          ./pi/main/available_serial_port.sh && exit 1
+          # The module has to be importable from the checkout root, which
+          # is what the cd in the run script is for.
+          python3 -c "import parkspark.device"
+          # chpst must be present, or the run script cannot set its env.
+          command -v chpst

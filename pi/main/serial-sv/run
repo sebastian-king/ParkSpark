@@ -1,4 +1,20 @@
 #!/bin/bash
-# Supervised by runit. PARKSPARK_URL comes from the service environment so
-# the endpoint is not baked into the repository.
-exec python3 -m parkspark.device --port "$(/home/parkspark/pi/main/available_serial_port.sh)"
+# Supervised by runit.
+#
+# runsv chdirs into this directory, so the package has to be found from the
+# checkout rather than from the working directory, and PARKSPARK_URL has to
+# come from somewhere: runsvdir is started from cron, whose environment is
+# bare. chpst reads ./pi/main/env, which is gitignored because it holds the
+# endpoint. Without exec 2>&1 the logger only sees stdout and every log
+# line from the application is discarded.
+exec 2>&1
+cd /home/parkspark || exit 1
+
+port="$(./pi/main/available_serial_port.sh)" || exit 1
+if [ -z "$port" ]; then
+  echo "no /dev/ttyACM* present, waiting"
+  sleep 5
+  exit 1
+fi
+
+exec chpst -e ./pi/main/env python3 -m parkspark.device --port "$port"

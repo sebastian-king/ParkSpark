@@ -129,3 +129,49 @@ class TestReconnect:
         rp.send("hello")
         rp.close()
         assert pub.closed
+
+
+class TestResendIsActuallyWired:
+    """resend_state was documented in three places and called by nobody.
+
+    The only test that touched it called it directly and never reconnected,
+    which is exactly why nobody noticed.
+    """
+
+    def test_a_reconnect_mid_run_resends_the_whole_lot(self):
+        pub = FakePublisher()
+        rp = ResilientPublisher(lambda: pub, sleep=lambda s: None)
+        lot = LotTracker(samples_to_confirm=1)
+        # Space 1 fills, space 2 empties, then the socket breaks on the
+        # next send and the lot has to be repeated.
+        run(frames("100-900-"), rp, lot)
+        pub._fail_on_send = 1
+        run(frames("100-100-"), rp, lot)
+        sent = [json.loads(s)["values"] for s in pub.sent]
+        # The two first-pass updates, then the change that failed and was
+        # retried, then both spaces repeated.
+        assert {"spot": 1, "available": 0} in sent
+        assert sent[-2:] == [
+            {"spot": 1, "available": 0},
+            {"spot": 2, "available": 0},
+        ]
+        assert rp.reconnects == 1
+
+    def test_send_reports_whether_it_reconnected(self):
+        pub = FakePublisher()
+        rp = ResilientPublisher(lambda: pub, sleep=lambda s: None)
+        assert rp.send("first") is False
+        pub._fail_on_send = 1
+        assert rp.send("second") is True
+
+    def test_a_dropped_publisher_is_closed_not_leaked(self):
+        pub = FakePublisher(fail_on_send=1)
+        rp = ResilientPublisher(lambda: pub, sleep=lambda s: None)
+        rp.send("hello")
+        assert pub.closed is True
+
+    def test_a_steady_link_does_not_resend(self):
+        pub = FakePublisher()
+        rp = ResilientPublisher(lambda: pub, sleep=lambda s: None)
+        run(frames("100-900-", "100-900-"), rp, LotTracker(samples_to_confirm=1))
+        assert len(pub.sent) == 2

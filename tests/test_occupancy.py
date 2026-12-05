@@ -131,3 +131,32 @@ class TestLot:
             2: State.VACANT,
             3: State.UNKNOWN,
         }
+
+
+class TestDappledShade:
+    """A sensor oscillating across the dead band must still decide.
+
+    Half of these readings are unambiguously occupied and half sit in the
+    band. Resetting the run on an in-band reading meant none of them ever
+    counted and the space stayed UNKNOWN for ever.
+    """
+
+    def test_a_sensor_straddling_the_band_still_confirms(self):
+        t = SpotTracker(1)
+        changes = []
+        for _ in range(3):
+            for reading in (209, 215, 208, 214, 207, 213, 206, 212, 205, 211):
+                change = t.update(reading)
+                if change:
+                    changes.append(change)
+        assert t.state is State.OCCUPIED
+        assert len(changes) == 1
+
+    def test_the_vacant_boundary_is_exclusive_too(self):
+        # Only occupied_below was covered: flipping > to >= on the vacant
+        # side broke nothing.
+        t = SpotTracker(1)
+        assert feed(t, DEFAULT_VACANT_ABOVE, 10) == []
+        assert t.state is State.UNKNOWN
+        assert feed(t, DEFAULT_VACANT_ABOVE + 1, DEFAULT_SAMPLES_TO_CONFIRM)
+        assert t.state is State.VACANT

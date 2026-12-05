@@ -1,4 +1,4 @@
 #!/bin/bash
-
-#tmp
-killall arduino-interface.py
+# runsv runs this when the service stops. Nothing to clean up: the
+# application closes its own port and websocket.
+exit 0

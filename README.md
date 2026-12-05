@@ -84,16 +84,24 @@ the sensor is analog and the Pi has no ADC.
 
 The standalone path drops the Arduino and puts an MCP3008 ADC straight on the
 Pi's SPI pins instead. One less board per space, and one less serial link to
-lose.
+lose. Only the serial path is ported: the SPI one is still the Python 2 file
+in `legacy/`.
 
 A frame off the Arduino looks like this, one field per space:
 
 ```
-412-98-377-401-55-390
+412-98-377-401-55-390-
 ```
 
 High means bright, which means an empty space. Low means something is casting
 a shadow over the sensor.
+
+The trailing separator matters. The multi-sensor sketch prints the reading
+and then `-` for every sensor, so a whole frame ends in one and a frame cut
+short by the read timeout does not. That is the only evidence of truncation
+the format carries, and without checking it a six-space lot silently reports
+three. The single-sensor sketch prints just the reading, so a frame with no
+separator at all is one space.
 
 ## Running a space
 
@@ -103,7 +111,16 @@ PARKSPARK_URL=wss://example.invalid/feed python3 -m parkspark.device --port /dev
 ```
 
 The endpoint comes from the environment rather than being baked into the
-source, which is also how the runit service passes it in.
+source. Under runit, `chpst -e ./pi/main/env` supplies it: copy
+`pi/main/env.sample` to `pi/main/env` and put the real URL in
+`PARKSPARK_URL`. That directory is gitignored.
+
+A controller Pi wired to several spaces numbers them from wherever its
+first sensor sits in the lot:
+
+```
+python3 -m parkspark.device --first-spot 7
+```
 
 Thresholds can be moved per lot, since a covered garage and an open lot do not
 see the same light:
@@ -122,6 +139,18 @@ pytest
 The occupancy logic and the frame parser are plain functions over numbers and
 strings, so the suite runs with no Arduino, no Pi and no network.
 
+There is a second suite that uses real ones:
+
+```
+pytest tests_integration
+```
+
+It runs the reader over a kernel pty pair through pyserial, and the
+reconnect path against a websocket server on a real socket, including the
+server hanging up mid-run. CI runs it on every push, along with a job that
+checks the runit script can actually reach the application. Both skip on a
+machine that cannot host them.
+
 ## What changed since the hackathon
 
 The original scripts are in `legacy/`, as they ran in the car park.
@@ -139,7 +168,11 @@ full, and anything in between leaves it as it was.
 
 The second is confirmation. A cloud, or somebody walking across the space,
 used to be reported as a parked car. A change now has to hold for three
-readings, which at 200ms apiece is about half a second.
+readings, which at 200ms apiece is about half a second. A reading inside the
+dead band is no vote either way and leaves the run alone, rather than
+clearing it: clearing it meant a sensor in dappled shade, flickering across
+the band, never confirmed anything and went silent for good, which is harder
+to spot than the flapping it replaced.
 
 The third is the link. The websocket was opened once at start-up and never
 reopened, so if it dropped, the Pi carried on reading its sensors and throwing

@@ -1,0 +1,4 @@
+Copy this directory to pi/main/env and put the real endpoint in
+PARKSPARK_URL. chpst turns each file here into an environment variable
+named after it, holding the file's contents. The real directory is
+gitignored so the endpoint stays out of the repository.

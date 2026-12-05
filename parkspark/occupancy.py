@@ -80,10 +80,12 @@ class SpotTracker:
         """Feed one reading. Returns a Transition only when state changes."""
         observed = self._classify(reading)
         if observed is None:
-            # Inside the dead band, so hold whatever we already believe and
-            # abandon any run that was building.
-            self._candidate = None
-            self._streak = 0
+            # Inside the dead band: no vote either way. The run is held
+            # rather than reset, because clearing it meant a sensor in
+            # dappled shade, oscillating across the band, never confirmed
+            # anything at all. The old single threshold flapped on that
+            # input; resetting here made it go silent instead, which is the
+            # harder failure to notice.
             return None
 
         if observed is self.state:
@@ -114,7 +116,11 @@ class LotTracker:
     here as readings for them arrive.
     """
 
-    def __init__(self, **tracker_kwargs):
+    def __init__(self, first_spot: int = 1, **tracker_kwargs):
+        # A controller Pi wired to spaces 7 to 12 numbers its first sensor
+        # 7, not 1. Numbering by frame position alone meant every
+        # controller in the lot reported spot 1.
+        self.first_spot = first_spot
         self._tracker_kwargs = tracker_kwargs
         self._spots: Dict[int, SpotTracker] = {}
 
@@ -130,7 +136,7 @@ class LotTracker:
         painted in the lot.
         """
         changes = []
-        for index, reading in enumerate(readings, start=1):
+        for index, reading in enumerate(readings, start=self.first_spot):
             transition = self.tracker_for(index).update(reading)
             if transition is not None:
                 changes.append(transition)

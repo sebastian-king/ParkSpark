@@ -29,15 +29,20 @@ DEFAULT_BAUD = 19200
 class WebsocketPublisher:
     """websocket-client wrapped in the interface reader.py expects."""
 
-    def __init__(self, url: str, subprotocol: str = "feed"):
+    def __init__(self, url: str, subprotocol: str = "feed", timeout: float = 10.0):
         self.url = url
         self.subprotocol = subprotocol
+        # Without a timeout a half-open connection on Pi wifi blocks the
+        # read loop for ever, and runit cannot tell: the process is alive.
+        self.timeout = timeout
         self._ws = None
 
     def connect(self) -> None:
         from websocket import create_connection
 
-        self._ws = create_connection(self.url, subprotocols=[self.subprotocol])
+        self._ws = create_connection(
+            self.url, subprotocols=[self.subprotocol], timeout=self.timeout
+        )
 
     def send(self, payload: str) -> None:
         if self._ws is None:
@@ -50,10 +55,11 @@ class WebsocketPublisher:
             self._ws = None
 
 
+import serial  # noqa: E402  (imported here so the tests need no pyserial)
+
+
 def serial_lines(port: str, baud: int):
     """Yield lines off the Arduino for as long as the port stays open."""
-    import serial
-
     with serial.Serial(port, baud, timeout=5) as ser:
         while True:
             line = ser.readline()
@@ -70,6 +76,12 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--port", default="/dev/ttyACM0")
     parser.add_argument("--baud", type=int, default=DEFAULT_BAUD)
+    parser.add_argument(
+        "--first-spot",
+        type=int,
+        default=1,
+        help="number of the first space on this controller, as painted in the lot",
+    )
     parser.add_argument("--vacant-above", type=int, default=DEFAULT_VACANT_ABOVE)
     parser.add_argument("--occupied-below", type=int, default=DEFAULT_OCCUPIED_BELOW)
     parser.add_argument(
@@ -87,6 +99,7 @@ def main(argv=None) -> int:
     )
 
     lot = LotTracker(
+        first_spot=args.first_spot,
         vacant_above=args.vacant_above,
         occupied_below=args.occupied_below,
         samples_to_confirm=args.samples_to_confirm,
@@ -96,6 +109,11 @@ def main(argv=None) -> int:
         run(serial_lines(args.port, args.baud), publisher, lot)
     except KeyboardInterrupt:
         log.info("stopping")
+    except serial.SerialException as exc:
+        # A pulled USB cable, or a port that never appeared. One line and
+        # a non-zero exit, so runit can pace the restart.
+        log.error("serial port %s failed: %s", args.port, exc)
+        return 1
     finally:
         publisher.close()
     return 0

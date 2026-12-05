@@ -1,9 +1,9 @@
 """Parse the serial frames the Arduino sends.
 
-The Arduino prints one analog reading per sensor, joined with "-" and
-terminated with a newline, at 19200 baud:
+The Arduino prints one analog reading per sensor, each followed by "-",
+then ends the line, at 19200 baud:
 
-    412-98-377-401-55-390
+    412-98-377-401-55-390-
 
 A hyphen-joined frame has no checksum and no length, so a frame can arrive
 half-written the first time the port is opened, or be cut short if the
@@ -18,6 +18,8 @@ from typing import List, Optional
 ADC_MIN = 0
 ADC_MAX = 1023
 
+SEPARATOR = "-"
+
 
 def parse_frame(line: str) -> Optional[List[int]]:
     """Return the readings in one line, or None if the line is unusable.
@@ -31,18 +33,27 @@ def parse_frame(line: str) -> Optional[List[int]]:
     if not text:
         return None
 
-    fields = [f.strip() for f in text.split("-")]
-    # A trailing separator is normal and is dropped. An empty field anywhere
-    # else means the line was cut short or began mid-number, so the frame is
-    # thrown away rather than silently renumbering the spaces that follow it.
-    if fields and not fields[-1]:
-        fields.pop()
+    # The multi-sensor sketch prints a separator after every reading, so a
+    # complete frame ends in one and a frame cut short by the read timeout
+    # does not. That makes the trailing separator the only evidence of
+    # truncation this format carries, and dropping it silently turned a
+    # cut-off frame into a valid short one: a six-space lot reporting three.
+    #
+    # The single-sensor sketch prints the reading and nothing else, so a
+    # frame with no separator at all is one space and is taken as complete.
+    if SEPARATOR in text:
+        if not text.endswith(SEPARATOR):
+            return None
+        text = text[:-1]
+    fields = [f.strip() for f in text.split(SEPARATOR)]
+    # An empty field anywhere else means the line began mid-number, so the
+    # frame goes rather than renumbering every space after it.
     if not fields or any(not f for f in fields):
         return None
 
     readings = []
     for field in fields:
-        if not field.isdigit():
+        if not field.isascii() or not field.isdigit():
             return None
         value = int(field)
         if not ADC_MIN <= value <= ADC_MAX:

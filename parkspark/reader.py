@@ -63,28 +63,55 @@ class ResilientPublisher:
     def _connect(self) -> Publisher:
         backoff = INITIAL_BACKOFF
         while True:
+            publisher = None
             try:
                 publisher = self._factory()
                 publisher.connect()
                 self._publisher = publisher
                 return publisher
             except Exception as exc:  # the link is down, so keep trying
+                if publisher is not None:
+                    try:
+                        publisher.close()
+                    except Exception:
+                        pass
                 log.warning("connect failed (%s), retrying in %.0fs", exc, backoff)
                 self._sleep(backoff)
                 backoff = min(backoff * 2, self._max_backoff)
 
-    def send(self, payload: str) -> None:
+    def _drop(self) -> None:
+        """Let go of the current publisher, closing it if we can.
+
+        Dropping the reference without closing leaked a socket on every
+        reconnect, which on a Pi running for months on flaky wifi adds up.
+        """
+        publisher, self._publisher = self._publisher, None
+        if publisher is None:
+            return
+        try:
+            publisher.close()
+        except Exception as exc:
+            log.debug("closing the old publisher failed (%s)", exc)
+
+    def send(self, payload: str) -> bool:
+        """Send one message. Returns whether it had to reconnect first."""
+        reconnected = False
         for attempt in (1, 2):
-            publisher = self._publisher or self._connect()
+            if self._publisher is None:
+                self._connect()
+                reconnected = reconnected or attempt > 1
             try:
-                publisher.send(payload)
-                return
+                self._publisher.send(payload)
+                return reconnected
             except Exception as exc:
                 log.warning("send failed (%s), reconnecting", exc)
-                self._publisher = None
-                self.reconnects += 1
+                self._drop()
                 if attempt == 2:
                     raise
+                # Counted here, where a reconnect is actually attempted.
+                self.reconnects += 1
+                reconnected = True
+        return reconnected
 
     def resend_state(self, snapshot: dict) -> None:
         for spot, state in sorted(snapshot.items()):
@@ -93,9 +120,7 @@ class ResilientPublisher:
             self.send(update_message(Transition(spot=spot, state=state)))
 
     def close(self) -> None:
-        if self._publisher is not None:
-            self._publisher.close()
-            self._publisher = None
+        self._drop()
 
 
 def run(
@@ -116,5 +141,10 @@ def run(
             continue
         for transition in lot.update(readings):
             log.info("spot %d is now %s", transition.spot, transition.state.value)
-            publisher.send(update_message(transition))
+            if publisher.send(update_message(transition)):
+                # The link dropped and came back. The service cannot know
+                # how many changes it missed while the socket was down, so
+                # everything this Pi is sure about goes again.
+                log.info("link returned, resending the state of the lot")
+                publisher.resend_state(lot.snapshot())
     return lot
